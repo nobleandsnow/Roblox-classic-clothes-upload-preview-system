@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Roblox衣物上傳預覽系統 (v8.3.2)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/RoundedBoxGeometry.js"></script>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            background-color: #1e1e1e; color: white; display: flex; height: 100vh; width: 100vw;
+        }
+        
+        #ui-container {
+            width: 300px; background: #252525; padding: 20px; border-right: 1px solid #444;
+            overflow-y: auto; flex-shrink: 0; z-index: 10; box-shadow: 2px 0 10px rgba(0,0,0,0.2);
+        }
+
+        #canvas-container { flex-grow: 1; position: relative; background: #1e1e1e; overflow: hidden; }
+        canvas { display: block; width: 100%; height: 100%; outline: none; }
+        
+        @media (max-width: 768px) {
+            body { flex-direction: column-reverse; }
+            #ui-container { width: 100%; height: 50%; border-right: none; border-top: 1px solid #444; padding: 15px; box-sizing: border-box; }
+            #canvas-container { width: 100%; height: 50%; }
+        }
+        
+        #ui-container::-webkit-scrollbar { width: 8px; }
+        #ui-container::-webkit-scrollbar-track { background: #1a1a1a; }
+        #ui-container::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
+
+        h1 { margin: 0 0 15px 0; font-size: 18px; font-weight: 600; color: #00b0f4; text-align: center; border-bottom: 1px solid #444; padding-bottom: 15px; }
+        
+        .control-group { margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 15px; }
+        .control-group:last-child { border-bottom: none; }
+        label { display: block; margin-bottom: 8px; font-size: 13px; color: #aaa; font-weight: 500; }
+        
+        /* Tabs System */
+        .tabs { display: flex; margin-bottom: 15px; background: #1a1a1a; border-radius: 6px; padding: 3px; }
+        .tab { flex: 1; text-align: center; padding: 8px 0; font-size: 12px; cursor: pointer; color: #888; border-radius: 4px; transition: all 0.2s; }
+        .tab.active { background: #333; color: #00b0f4; font-weight: bold; }
+        
+        .mode-section { display: none; animation: fadeIn 0.3s; }
+        .mode-section.active { display: block; }
+
+        /* Upload UI */
+        .upload-wrapper { margin-bottom: 15px; transition: opacity 0.3s; }
+        .upload-wrapper.disabled { opacity: 0.5; pointer-events: none; }
+        .upload-label {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            width: 100%; height: 60px; background: #1a1a1a; border: 2px dashed #444;
+            border-radius: 6px; cursor: pointer; transition: all 0.2s; color: #888;
+        }
+        .upload-label:hover { border-color: #00b0f4; background: #222; color: #fff; }
+        
+        .upload-label.dragover {
+            border-color: #00b0f4;
+            background: #333;
+            color: #fff;
+            transform: scale(1.02);
+            box-shadow: 0 0 10px rgba(0, 176, 244, 0.3);
+        }
+
+        .filename { font-size: 11px; color: #00b0f4; margin-top: 4px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 16px; }
+
+        /* ID Input UI */
+        .id-input-group { margin-bottom: 12px; }
+        .input-row { display: flex; gap: 5px; margin-bottom: 5px; }
+        .id-input { 
+            flex: 1; background: #151515; border: 1px solid #444; color: white; 
+            padding: 8px; border-radius: 4px; font-size: 12px; 
+        }
+        .id-input:focus { border-color: #00b0f4; outline: none; }
+        
+        .id-input:read-only {
+            background-color: #2a2a2a;
+            color: #00b0f4;
+            cursor: default;
+            border-color: #333;
+        }
+
+        .btn-action {
+            background: #28a745;
+            color: white; border: none; padding: 0 12px; 
+            border-radius: 4px; cursor: pointer; font-size: 12px; transition: background 0.2s; white-space: nowrap;
+        }
+        .btn-action:hover { background: #34c759; }
+        .btn-action:disabled { background: #444; cursor: not-allowed; color: #888; }
+        .status-msg { font-size: 11px; margin-top: 4px; min-height: 15px; line-height: 1.3; }
+        .status-success { color: #4cd964; }
+        .status-error { color: #ff3b30; }
+        .status-loading { color: #ffcc00; }
+
+        /* Common Controls */
+        .color-picker { width: 100%; height: 35px; border: none; cursor: pointer; background: none; padding: 0; }
+        .checkbox-label { display: flex; align-items: center; cursor: pointer; color: white; font-size: 13px; margin-bottom: 8px; user-select: none; }
+        .checkbox-label input { margin-right: 10px; cursor: pointer; }
+        
+        /* Tuning UI */
+        .tuning-section { margin-bottom: 8px; border: 1px solid #444; border-radius: 4px; overflow: hidden; }
+        .tuning-summary { padding: 10px 12px; background: #333; cursor: pointer; font-size: 13px; font-weight: bold; color: #00b0f4; display: flex; justify-content: space-between; align-items: center; }
+        .tuning-content { padding: 12px; background: #1f1f1f; display: none; }
+        .tuning-section.open .tuning-content { display: block; }
+        
+        .coord-row { display: flex; align-items: center; margin-bottom: 8px; border-bottom: 1px solid #333; padding-bottom: 6px; }
+        .coord-inputs { flex: 1; display: flex; gap: 6px; }
+        .input-wrap { display: flex; align-items: center; flex: 1; }
+        .input-wrap span { font-size: 11px; color: #888; margin-right: 4px; width: 10px; }
+        .input-wrap input { width: 100%; background: #151515; border: 1px solid #555; color: #eee; padding: 4px 6px; font-size: 12px; text-align: right; }
+
+        .btn-reset { width: 100%; padding: 8px; background: #333; color: #aaa; border: 1px solid #555; cursor: pointer; border-radius: 4px; font-size: 12px; margin-top: 10px; }
+        
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+<div id="ui-container">
+    <h1>Roblox衣物上傳預覽系統 <span style="font-size:12px; opacity:0.6; font-weight:normal;">v8.3.2</span></h1>
+    
+    <div class="tabs">
+        <div class="tab active" onclick="switchTab('file')">📂 上傳檔案</div>
+        <div class="tab" onclick="switchTab('id')">🔍 衣物查詢</div>
+    </div>
+
+    <!-- MODE: FILE UPLOAD -->
+    <div id="mode-file" class="mode-section active">
+        <div class="control-group">
+            <div class="upload-wrapper" id="wrapper-shirt">
+                <label class="checkbox-label" style="color:#00b0f4;">
+                    <input type="checkbox" id="check-shirt" checked> 顯示上衣 (Shirt)
+                </label>
+                <div class="upload-zone">
+                    <label for="uploadShirt" class="upload-label">
+                        <div style="font-size:18px">👕</div>
+                        <div style="font-size:12px">點擊或拖曳檔案至此<br><span style="font-size:10px; opacity:0.5">.png / .jpg</span></div>
+                    </label>
+                    <input type="file" id="uploadShirt" accept="image/png, image/jpeg" style="display:none">
+                    <div id="filename-shirt" class="filename"></div>
+                </div>
+            </div>
+
+            <div class="upload-wrapper" id="wrapper-pants">
+                <label class="checkbox-label" style="color:#00b0f4;">
+                    <input type="checkbox" id="check-pants" checked> 顯示褲子 (Pants)
+                </label>
+                <div class="upload-zone">
+                    <label for="uploadPants" class="upload-label">
+                        <div style="font-size:18px">👖</div>
+                        <div style="font-size:12px">點擊或拖曳檔案至此<br><span style="font-size:10px; opacity:0.5">.png / .jpg</span></div>
+                    </label>
+                    <input type="file" id="uploadPants" accept="image/png, image/jpeg" style="display:none">
+                    <div id="filename-pants" class="filename"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODE: ID IMPORT -->
+    <div id="mode-id" class="mode-section">
+        <div class="control-group">
+            <label>查詢玩家身上衣物 ID</label>
+            <div style="font-size:11px; color:#888; margin-bottom:10px; line-height:1.4;">
+                輸入玩家 ID 可查詢其穿著的 Classic Shirt/Pants 的 <b>Catalog ID</b> (商店 ID)。
+            </div>
+
+            <div class="id-input-group">
+                <label style="font-size:12px; color:#00b0f4;">👤 玩家 ID</label>
+                <div class="input-row">
+                    <input type="number" id="input-player-id" class="id-input" placeholder="例: 2971067899">
+                    <button id="btn-player" class="btn-action" style="background:#007acc;" onclick="fetchPlayerOutfit()">搜尋</button>
+                </div>
+                <div id="status-player" class="status-msg"></div>
+            </div>
+
+            <hr style="border:0; border-top:1px dashed #444; margin:15px 0;">
+
+            <div class="id-input-group">
+                <label style="font-size:12px;">👕 上衣 Catalog ID</label>
+                <div class="input-row">
+                    <input type="text" id="input-shirt-id" class="id-input" placeholder="等待查詢..." readonly>
+                    <button id="btn-shirt" class="btn-action" onclick="copyId('shirt')">複製 ID</button>
+                </div>
+                <div id="status-shirt-id" class="status-msg"></div>
+            </div>
+
+            <div class="id-input-group">
+                <label style="font-size:12px;">👖 褲子 Catalog ID</label>
+                <div class="input-row">
+                    <input type="text" id="input-pants-id" class="id-input" placeholder="等待查詢..." readonly>
+                    <button id="btn-pants" class="btn-action" onclick="copyId('pants')">複製 ID</button>
+                </div>
+                <div id="status-pants-id" class="status-msg"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- COMMON CONTROLS -->
+    <div class="control-group">
+        <label>皮膚顏色</label>
+        <input type="color" id="skinColor" class="color-picker" value="#EAB892">
+    </div>
+
+    <div class="control-group">
+        <label>顯示部位</label>
+        <label class="checkbox-label"><input type="checkbox" id="showHead" checked> 頭部 (Head)</label>
+        <label class="checkbox-label"><input type="checkbox" id="showTorso" checked> 軀幹 (Torso)</label>
+        <label class="checkbox-label"><input type="checkbox" id="showArms" checked> 手臂 (Arms)</label>
+        <label class="checkbox-label"><input type="checkbox" id="showLegs" checked> 腿部 (Legs)</label>
+    </div>
+
+    <div class="control-group" style="border-bottom:none;">
+        <label class="checkbox-label" style="font-weight:bold; color:#00b0f4;">
+            <input type="checkbox" id="enable-tuning"> 進階座標微調
+        </label>
+        <div id="tuning-controls" style="display:none;"></div>
+        <button id="btn-reset-tuning" class="btn-reset" onclick="resetOffsets()" style="display:none;">重置座標</button>
+    </div>
+</div>
+
+<div id="canvas-container"></div>
+
+<script>
+    // --- CORS Proxy Configuration ---
+    const TEXT_PROXIES = [
+        'https://api.allorigins.win/raw?url=',
+        'https://corsproxy.io/?',
+        'https://api.codetabs.com/v1/proxy?quest=',
+        'https://api.cors.lol/?url=',
+        'https://thingproxy.freeboard.io/fetch/'
+    ];
+    
+    // 隨機打亂陣列，實現負載平衡
+    function shuffleArray(array) {
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[j]] = [array[j], array[i]];
+        }
+        return array;
+    }
+
+    const delay = ms => new Promise(res => setTimeout(res, ms + Math.random() * 500));
+
+    // --- UI Logic ---
+    function switchTab(mode) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.mode-section').forEach(s => s.classList.remove('active'));
+        
+        let tabIndex = 0;
+        if(mode === 'file') tabIndex = 0;
+        if(mode === 'id') tabIndex = 1;
+
+        document.querySelectorAll('.tab')[tabIndex].classList.add('active');
+        document.getElementById(`mode-${mode}`).classList.add('active');
+    }
+
+    function setStatus(elementId, msg, type) {
+        const el = document.getElementById(elementId);
+        el.textContent = msg;
+        el.className = 'status-msg status-' + type;
+        
+        if(type === 'success') {
+            setTimeout(() => { if(el.textContent === msg) el.textContent = ''; }, 3000);
+        }
+    }
+    
+    function setBtnLoading(btnId, isLoading) {
+        const btn = document.getElementById(btnId);
+        if(!btn) return;
+        if(isLoading) {
+            btn.disabled = true;
+            btn.dataset.originalText = btn.innerHTML; // Use innerHTML to keep icon
+            btn.textContent = '...';
+        } else {
+            btn.disabled = false;
+            if(btn.dataset.originalText) btn.innerHTML = btn.dataset.originalText;
+        }
+    }
+
+    // --- Helper: Fetch for JSON ---
+    async function fetchJson(targetUrl) {
+        let lastError;
+        let hitRateLimit = false;
+        const separator = targetUrl.includes('?') ? '&' : '?';
+        const urlWithCacheBust = `${targetUrl}${separator}_t=${new Date().getTime()}`;
+        
+        const currentProxies = shuffleArray([...TEXT_PROXIES]);
+
+        for (let proxy of currentProxies) {
+            try {
+                let fetchUrl = proxy + encodeURIComponent(urlWithCacheBust);
+                if (proxy.includes('corsproxy.io')) fetchUrl = proxy + urlWithCacheBust;
+
+                // [FIX] 增加 cache 控制
+                let res = await fetch(fetchUrl, { cache: 'no-store' });
+                
+                if (res.status === 429) {
+                     console.warn(`Proxy ${proxy} hit 429. Cooling down...`);
+                     hitRateLimit = true;
+                     await delay(3000); 
+                     continue; 
+                }
+
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return await res.json();
+
+            } catch (e) {
+                console.warn(`Proxy ${proxy} failed:`, e);
+                lastError = e;
+                await delay(300);
+            }
+        }
+        
+        if (hitRateLimit) {
+            throw new Error('系統繁忙 (429)，請稍後再試');
+        }
+        
+        throw lastError || new Error('網路連線失敗，請檢查網路狀況');
+    }
+
+    // --- Core: Copy Function ---
+    function copyId(type) {
+        const inputId = type === 'shirt' ? 'input-shirt-id' : 'input-pants-id';
+        const statusId = type === 'shirt' ? 'status-shirt-id' : 'status-pants-id';
+        const val = document.getElementById(inputId).value;
+        
+        if (!val) {
+            setStatus(statusId, '無 ID 可複製', 'error');
+            return;
+        }
+        
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(val).then(() => {
+                setStatus(statusId, '已複製!', 'success');
+            }).catch(() => {
+                fallbackCopy(val, statusId);
+            });
+        } else {
+            fallbackCopy(val, statusId);
+        }
+    }
+
+    function fallbackCopy(text, statusId) {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.style.position = "fixed";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        try {
+            document.execCommand('copy');
+            setStatus(statusId, '已複製!', 'success');
+        } catch (err) {
+            setStatus(statusId, '複製失敗', 'error');
+        }
+        document.body.removeChild(textArea);
+    }
+
+    // --- Core: Fetch Player Outfit Logic ---
+    async function fetchPlayerOutfit() {
+        let inputVal = document.getElementById('input-player-id').value.trim();
+        const statusId = 'status-player';
+        
+        document.getElementById('input-shirt-id').value = '';
+        document.getElementById('input-pants-id').value = '';
+        
+        if (!inputVal) return;
+
+        if (isNaN(inputVal)) {
+            setStatus(statusId, '錯誤: 請輸入純數字 Player ID', 'error');
+            return;
+        }
+
+        setBtnLoading('btn-player', true);
+        setStatus(statusId, '查詢中...', 'loading');
+        
+        try {
+            const targetId = inputVal;
+            const avatarUrl = `https://avatar.roblox.com/v1/users/${targetId}/avatar`;
+            const data = await fetchJson(avatarUrl);
+
+            if (data.errors) throw new Error(data.errors[0].message);
+            if (!data.assets) throw new Error('無穿搭資料');
+
+            const shirtAsset = data.assets.find(a => (a.assetType && a.assetType.name === 'Shirt') || a.assetType.id === 11);
+            const pantsAsset = data.assets.find(a => (a.assetType && a.assetType.name === 'Pants') || a.assetType.id === 12);
+
+            let count = 0;
+            
+            if (shirtAsset) {
+                document.getElementById('input-shirt-id').value = shirtAsset.id;
+                count++;
+            }
+            
+            if (pantsAsset) {
+                document.getElementById('input-pants-id').value = pantsAsset.id;
+                count++;
+            }
+
+            if (count > 0) {
+                setStatus(statusId, `查詢成功! 找到 ${count} 件`, 'success');
+            } else {
+                setStatus(statusId, '未找到經典衣物', 'error');
+            }
+
+        } catch (err) {
+            console.error(err);
+            const errMsg = err.message.includes('429') ? '系統忙碌 (429)，請稍後再試' : err.message;
+            setStatus(statusId, '錯誤: ' + errMsg, 'error');
+        } finally {
+            setBtnLoading('btn-player', false);
+        }
+    }
+
+
+    // --- 3D & Core Logic (Standard) ---
+    const STD_W = 585; const STD_H = 559;
+    const BASE_COORDS = {
+        Torso: { U: [231, 0, 128, 64], D: [231, 202, 128, 64], R: [165, 74, 64, 128], F: [231, 74, 128, 128], L: [361, 74, 64, 128], B: [427, 74, 128, 128] },
+        RightLimb: { U: [66, 274, 64, 64], D: [66, 469, 64, 64], R: [0, 341, 64, 128], F: [66, 341, 64, 128], L: [132, 341, 64, 128], B: [198, 341, 64, 128] },
+        LeftLimb: { U: [359, 274, 64, 64], D: [359, 469, 64, 64], L: [293, 341, 64, 128], F: [359, 341, 64, 128], R: [425, 341, 64, 128], B: [491, 341, 64, 128] }
+    };
+    const SYSTEM_DEFAULTS = {
+        Torso: { U: {x:0, y:8}, D: {x:0, y:2}, F: {x:0, y:0}, B: {x:0, y:0}, R: {x:0, y:0}, L: {x:0, y:0} },
+        RightLimb: { U: {x:151, y:15}, D: {x:151, y:16}, F: {x:151, y:14}, B: {x:-113, y:14}, R: {x:151, y:14}, L: {x:-113, y:14} },
+        LeftLimb: { U: {x:-51, y:15}, D: {x:-51, y:16}, F: {x:-51, y:14}, B: {x:-51, y:14}, R: {x:81, y:14}, L: {x:81, y:14} }
+    };
+
+    function createZeroOffsets() {
+        return {
+            Torso: { U: {x:0, y:0}, D: {x:0, y:0}, F: {x:0, y:0}, B: {x:0, y:0}, R: {x:0, y:0}, L: {x:0, y:0} },
+            RightLimb: { U: {x:0, y:0}, D: {x:0, y:0}, F: {x:0, y:0}, B: {x:0, y:0}, R: {x:0, y:0}, L: {x:0, y:0} },
+            LeftLimb: { U: {x:0, y:0}, D: {x:0, y:0}, F: {x:0, y:0}, B: {x:0, y:0}, R: {x:0, y:0}, L: {x:0, y:0} }
+        };
+    }
+
+    let userOffsets = createZeroOffsets();
+    const FACES = ['L', 'R', 'U', 'D', 'F', 'B'];
+    const FACE_LABELS = { U:'上', D:'下', F:'前', B:'後', R:'右', L:'左' };
+
+    function loadOffsets() {
+        const stored = localStorage.getItem('roblox_preview_user_adjustments_v1');
+        if (stored) { try { userOffsets = JSON.parse(stored); } catch (e) { console.error(e); } }
+    }
+    function saveOffsets() { localStorage.setItem('roblox_preview_user_adjustments_v1', JSON.stringify(userOffsets)); }
+    function resetOffsets() {
+        if(confirm('重置座標微調？')) {
+            userOffsets = createZeroOffsets();
+            saveOffsets();
+            initTuningUI();
+            refresh();
+        }
+    }
+    loadOffsets();
+
+    const scene = new THREE.Scene();
+    // [Modified] 背景改回深灰色
+    scene.background = new THREE.Color(0x1a1a1a);
+
+    const canvasContainer = document.getElementById('canvas-container');
+    const camera = new THREE.PerspectiveCamera(45, canvasContainer.clientWidth / canvasContainer.clientHeight, 0.1, 5000); // 擴大 far
+    camera.position.set(-6, 13, 20);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(canvasContainer.clientWidth, canvasContainer.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    canvasContainer.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true; controls.dampingFactor = 0.05; controls.target.set(0, 5, 0);
+
+    // [Modified] 光照調回適合暗色背景的強度
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6); scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.7); 
+    dirLight.position.set(50, 100, 50); 
+    dirLight.castShadow = true; 
+    scene.add(dirLight);
+    const backLight = new THREE.DirectionalLight(0xffffff, 0.3); 
+    backLight.position.set(-50, 50, -50); 
+    scene.add(backLight);
+
+    // [Modified] 無限密集網格，擴大到 5000
+    // [Fix] Remove Fog completely
+    scene.fog = null;
+    const gridHelper = new THREE.GridHelper(5000, 2000, 0x444444, 0x222222);
+    gridHelper.position.y = -0.05;
+    scene.add(gridHelper);
+
+    function fixMultiMaterial(geometry) {
+        geometry.clearGroups();
+        const norm = geometry.attributes.normal;
+        const count = geometry.index ? geometry.index.count : geometry.attributes.position.count;
+        for (let i = 0; i < count; i += 3) {
+            let idx = geometry.index ? geometry.index.getX(i) : i;
+            const nx = norm.getX(idx); const ny = norm.getY(idx); const nz = norm.getZ(idx);
+            const ax = Math.abs(nx); const ay = Math.abs(ny); const az = Math.abs(nz);
+            let matIdx = 0;
+            if (ax >= ay && ax >= az) matIdx = nx > 0 ? 0 : 1;
+            else if (ay >= ax && ay >= az) matIdx = ny > 0 ? 2 : 3;
+            else matIdx = nz > 0 ? 4 : 5;
+            geometry.addGroup(i, 3, matIdx);
+        }
+    }
+
+    function createBox(w, h, d, x, y, z, name) {
+        const materials = Array(6).fill().map(() => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.1 }));
+        let geo;
+        if (typeof THREE.RoundedBoxGeometry !== 'undefined') {
+            geo = new THREE.RoundedBoxGeometry(w, h, d, 4, 0.01);
+            fixMultiMaterial(geo);
+        } else {
+            geo = new THREE.BoxGeometry(w, h, d);
+        }
+        const mesh = new THREE.Mesh(geo, materials);
+        mesh.position.set(x, y, z);
+        mesh.name = name;
+        mesh.castShadow = true; mesh.receiveShadow = true;
+        scene.add(mesh);
+        return mesh;
+    }
+
+    const Torso = createBox(4, 4, 2, 0, 6, 0, "Torso");
+    const Head = createBox(2, 2, 2, 0, 9, 0, "Head");
+    const LArm = createBox(2, 4, 2, 3, 6, 0, "LeftArm");
+    const RArm = createBox(2, 4, 2, -3, 6, 0, "RightArm");
+    const LLeg = createBox(2, 4, 2, 1, 2, 0, "LeftLeg");
+    const RLeg = createBox(2, 4, 2, -1, 2, 0, "RightLeg");
+    const characterParts = { Torso, Head, LArm, RArm, LLeg, RLeg };
+
+    function initTuningUI() {
+        const container = document.getElementById('tuning-controls');
+        container.innerHTML = '';
+        const groups = [{ id: 'Torso', label: '軀幹' }, { id: 'RightLimb', label: '右肢' }, { id: 'LeftLimb', label: '左肢' }];
+        groups.forEach(group => {
+            const section = document.createElement('div');
+            section.className = 'tuning-section';
+            section.innerHTML = `<div class="tuning-summary" onclick="this.parentElement.classList.toggle('open')"><span>${group.label}</span><span>▼</span></div><div class="tuning-content"></div>`;
+            const content = section.querySelector('.tuning-content');
+            FACES.forEach(face => {
+                const row = document.createElement('div'); row.className = 'coord-row';
+                row.innerHTML = `<div class="coord-label">${face}</div><div class="coord-inputs">
+                    <div class="input-wrap"><span>X</span><input type="number" value="${userOffsets[group.id][face].x}" data-p="${group.id}" data-f="${face}" data-a="x" oninput="handleOffsetChange(event)"></div>
+                    <div class="input-wrap"><span>Y</span><input type="number" value="${userOffsets[group.id][face].y}" data-p="${group.id}" data-f="${face}" data-a="y" oninput="handleOffsetChange(event)"></div>
+                </div>`;
+                content.appendChild(row);
+            });
+            container.appendChild(section);
+        });
+    }
+    
+    window.handleOffsetChange = (e) => {
+        const { p, f, a } = e.target.dataset;
+        userOffsets[p][f][a] = parseInt(e.target.value) || 0;
+        saveOffsets(); refresh();
+    };
+
+    function createSolidColorTexture(hex) {
+        const c = document.createElement('canvas'); c.width=2; c.height=2;
+        const ctx = c.getContext('2d'); ctx.fillStyle = hex; ctx.fillRect(0,0,2,2);
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding; tex.magFilter = THREE.NearestFilter;
+        return tex;
+    }
+    
+    // [New] Classic Roblox Face Generator
+    function createFaceTexture(skinColor) {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = skinColor; ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#000000'; ctx.strokeStyle = '#000000';
+        
+        ctx.beginPath(); ctx.ellipse(42, 45, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(86, 45, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(64, 60, 22, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+        
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.encoding = THREE.sRGBEncoding; tex.magFilter = THREE.NearestFilter;
+        return tex;
+    }
+
+    function getCompositeTexture(layers, skinHex) {
+        let w = 128, h = 128;
+        if(layers.length > 0 && layers[0].coords) { w = layers[0].coords[2]; h = layers[0].coords[3]; }
+        const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = skinHex; ctx.fillRect(0, 0, w, h);
+        
+        layers.forEach(l => {
+            if(l.img && l.coords) {
+                const scaleX = l.img.width / STD_W; const scaleY = l.img.height / STD_H;
+                const [sx, sy, sw, sh] = l.coords;
+                try {
+                    ctx.drawImage(l.img, sx*scaleX, sy*scaleY, sw*scaleX, sh*scaleY, 0, 0, w, h);
+                } catch(e) { console.warn("Drawing tainted canvas", e); }
+            }
+        });
+
+        // Edge Repair
+        const id = ctx.getImageData(0,0,w,h); const d = id.data;
+        for(let y=0; y<h; y++) for(let x=0; x<w; x++) {
+            if(x===0||x===w-1||y===0||y===h-1) {
+                const si = ((Math.max(1,Math.min(y,h-2)))*w + Math.max(1,Math.min(x,w-2)))*4;
+                const ti = (y*w+x)*4; d[ti]=d[si]; d[ti+1]=d[si+1]; d[ti+2]=d[si+2]; d[ti+3]=d[si+3];
+            }
+        }
+        ctx.putImageData(id,0,0);
+        
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+        tex.encoding = THREE.sRGBEncoding; tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.repeat.set(0.98, 0.98); tex.offset.set(0.01, 0.01);
+        return tex;
+    }
+
+    let currentShirtImg = null; let currentPantsImg = null;
+
+    function refresh() {
+        const color = document.getElementById('skinColor').value;
+        const tuning = document.getElementById('enable-tuning').checked;
+        
+        characterParts.Head.visible = document.getElementById('showHead').checked;
+        characterParts.Torso.visible = document.getElementById('showTorso').checked;
+        characterParts.LArm.visible = document.getElementById('showArms').checked;
+        characterParts.RArm.visible = document.getElementById('showArms').checked;
+        characterParts.LLeg.visible = document.getElementById('showLegs').checked;
+        characterParts.RLeg.visible = document.getElementById('showLegs').checked;
+
+        const C = JSON.parse(JSON.stringify(BASE_COORDS));
+        ['Torso', 'RightLimb', 'LeftLimb'].forEach(p => {
+            FACES.forEach(f => {
+                const base = C[p][f]; const sys = SYSTEM_DEFAULTS[p][f]; const usr = tuning ? userOffsets[p][f] : {x:0,y:0};
+                base[0] += (sys.x + usr.x); base[1] += (sys.y + usr.y);
+            });
+        });
+
+        const apply = (mesh, pName) => {
+            const mats = mesh.material;
+            const isT = mesh.name === "Torso";
+            const isArm = mesh.name.includes("Arm");
+            const isLeg = mesh.name.includes("Leg");
+            
+            FACES.forEach((fk, i) => {
+                let layers = [];
+                let coords = null;
+                
+                if(isT) coords = C.Torso[fk];
+                else if(isArm) coords = C[mesh.name.includes("Right")?"RightLimb":"LeftLimb"][fk];
+                else if(isLeg) coords = C[mesh.name.includes("Right")?"RightLimb":"LeftLimb"][fk];
+
+                if(mesh.name === 'Head') {
+                   if (i === 4) {
+                       mats[i].map = createFaceTexture(color);
+                   } else {
+                       mats[i].map = createSolidColorTexture(color);
+                   }
+                   mats[i].needsUpdate = true;
+                   return;
+                }
+
+                if(document.getElementById('check-pants').checked && currentPantsImg && (isT || isLeg)) {
+                    layers.push({img: currentPantsImg, coords: coords});
+                }
+                if(document.getElementById('check-shirt').checked && currentShirtImg && (isT || isArm)) {
+                    layers.push({img: currentShirtImg, coords: coords});
+                }
+                
+                if(layers.length === 0) mats[i].map = createSolidColorTexture(color);
+                else mats[i].map = getCompositeTexture(layers, color);
+                mats[i].color.setHex(0xffffff);
+                mats[i].needsUpdate = true;
+            });
+        };
+
+        Object.values(characterParts).forEach(m => apply(m));
+    }
+
+    // [New] Shared File Processor
+    function processFile(file, isPants) {
+        if (!file) return;
+        
+        if (!file.type.match('image.*')) {
+            alert('請上傳圖片檔案 (PNG/JPG)');
+            return;
+        }
+
+        const nameId = isPants ? 'filename-pants' : 'filename-shirt';
+        document.getElementById(nameId).textContent = file.name;
+
+        const r = new FileReader();
+        r.onload = (ev) => {
+            const i = new Image();
+            i.onload = () => { 
+                if (isPants) currentPantsImg = i; 
+                else currentShirtImg = i; 
+                refresh(); 
+            };
+            i.src = ev.target.result;
+        };
+        r.readAsDataURL(file);
+    }
+
+    // [New] Drag and Drop Setup
+    function setupDragDrop(areaId, isPants) {
+        const area = document.querySelector(`#${areaId} .upload-label`);
+        const input = document.querySelector(`#${areaId} input[type="file"]`);
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            area.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            area.addEventListener(eventName, () => area.classList.add('dragover'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            area.addEventListener(eventName, () => area.classList.remove('dragover'), false);
+        });
+
+        area.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if(files.length > 0) processFile(files[0], isPants);
+        }, false);
+        
+        input.addEventListener('change', (e) => {
+            processFile(e.target.files[0], isPants);
+        });
+    }
+
+    setupDragDrop('wrapper-shirt', false);
+    setupDragDrop('wrapper-pants', true);
+
+    document.querySelectorAll('input[type="checkbox"]').forEach(el => {
+        el.addEventListener('change', () => {
+             if(el.id === 'enable-tuning') {
+                 const show = el.checked;
+                 document.getElementById('tuning-controls').style.display = show ? 'block' : 'none';
+                 document.getElementById('btn-reset-tuning').style.display = show ? 'block' : 'none';
+             }
+             refresh();
+        });
+    });
+
+    document.getElementById('skinColor').addEventListener('input', refresh);
+
+    initTuningUI();
+    refresh();
+
+    function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+    animate();
+    
+    window.addEventListener('resize', () => {
+        camera.aspect = canvasContainer.clientWidth / canvasContainer.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(canvasContainer.clientWidth, canvasContainer.clientHeight);
+    });
+
+    const rendererEl = renderer.domElement;
+    
+    const releasePointer = () => {
+        const opts = { bubbles: true, cancelable: true, view: window };
+        rendererEl.dispatchEvent(new PointerEvent('pointerup', opts));
+        rendererEl.dispatchEvent(new MouseEvent('mouseup', opts));
+    };
+
+    window.addEventListener('blur', releasePointer);
+
+    rendererEl.addEventListener('pointerdown', (e) => {
+        rendererEl.setPointerCapture(e.pointerId);
+    });
+    
+    rendererEl.addEventListener('pointerup', (e) => {
+        try {
+            if (rendererEl.hasPointerCapture(e.pointerId)) {
+                rendererEl.releasePointerCapture(e.pointerId);
+            }
+        } catch (err) {
+            // Ignore errors
+        }
+    });
+
+</script>
+</body>
+</html>
